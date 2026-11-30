@@ -22,12 +22,20 @@ Un `git push` direct sur `main` est refusé (GH013 : Repository rule violations,
 
 ### Durée du pipeline avant / après cache
 - Premier pipeline (sans cache) : durée totale du job 8 s, dont 4 s pour l'étape `pip install`.
-- Mesures avec cache : à compléter au TP 1C.
+- Mesures avec le cache pip activé (job `Tests (Python 3.12)`, étape « Installer les dépendances ») :
+
+| Exécution | Durée de `pip install` |
+|---|---|
+| Sans cache (TP 1B) | 4 s |
+| Cache activé, premier passage (cache vide, créé en fin de job) | 4 s |
+| Cache activé, second passage (`Cache restored from key`) | 3 s |
+
+Le premier passage ne gagne rien : le cache est encore vide et n'est enregistré qu'à la fin du job. Au second passage, pip réutilise les paquets déjà téléchargés et l'installation passe de 4 à 3 s, soit environ 25 % de moins. Le gain est faible ici car VinciTasks n'a que quelques dépendances légères (Flask, pytest, ruff), et ces mesures à la seconde près varient d'une exécution à l'autre. Sur un projet avec beaucoup de dépendances, souvent lourdes, le cache fait gagner plusieurs dizaines de secondes à chaque exécution. Multiplié par le nombre de jobs de la matrice et de pushs par jour, cela accélère nettement le retour d'information aux développeurs et réduit la consommation de minutes CI. Le cache est indexé sur `requirements-dev.txt` : dès que ce fichier change, une nouvelle clé est créée et les dépendances sont réinstallées proprement.
 
 ### Analyse de l'échec volontaire
 J'ai modifié `test_health` pour attendre `"ko"`. La CI a échoué : la ligne `AssertionError: assert 'ok' == 'ko'` (tests/test_tasks.py:4) indique la cause, avec le bilan `1 failed, 7 passed`. Après `git revert`, le pipeline est repassé au vert.
 
-Entre mon push et l'affichage de la croix rouge, il s'est écoulé une vingtaine de secondes (l'exécution CI a duré 15 s). . Cette durée est importante : plus l'erreur est signalée tôt, plus elle est simple à corriger. Le développeur a encore le contexte en tête, personne n'a bâti du code par-dessus, et le code défaillant n'atteint jamais la branche principale.
+Entre mon push et l'affichage de la croix rouge, il s'est écoulé une vingtaine de secondes (l'exécution CI a duré 15 s). Cette durée est importante : plus l'erreur est signalée tôt, plus elle est simple à corriger. Le développeur a encore le contexte en tête, personne n'a bâti du code par-dessus, et le code défaillant n'atteint jamais la branche principale.
 
 ### Difficultés rencontrées
 - Le premier `git push` a échoué (Permission denied (publickey)) faute de clé SSH. J'ai généré une clé ed25519 et ajouté la clé publique dans GitHub.
