@@ -27,7 +27,7 @@ Un `git push` direct sur `main` est refusé (GH013 : Repository rule violations,
 ### Analyse de l'échec volontaire
 J'ai modifié `test_health` pour attendre `"ko"`. La CI a échoué : la ligne `AssertionError: assert 'ok' == 'ko'` (tests/test_tasks.py:4) indique la cause, avec le bilan `1 failed, 7 passed`. Après `git revert`, le pipeline est repassé au vert.
 
-Entre mon push et l'affichage de la croix rouge, il s'est écoulé environ X secondes. Cette durée est importante : plus l'erreur est signalée tôt, plus elle est simple à corriger. Le développeur a encore le contexte en tête, personne n'a bâti du code par-dessus, et le code défaillant n'atteint jamais la branche principale.
+Entre mon push et l'affichage de la croix rouge, il s'est écoulé une vingtaine de secondes (l'exécution CI a duré 15 s). . Cette durée est importante : plus l'erreur est signalée tôt, plus elle est simple à corriger. Le développeur a encore le contexte en tête, personne n'a bâti du code par-dessus, et le code défaillant n'atteint jamais la branche principale.
 
 ### Difficultés rencontrées
 - Le premier `git push` a échoué (Permission denied (publickey)) faute de clé SSH. J'ai généré une clé ed25519 et ajouté la clé publique dans GitHub.
