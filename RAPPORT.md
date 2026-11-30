@@ -32,6 +32,15 @@ Un `git push` direct sur `main` est refusé (GH013 : Repository rule violations,
 
 Le premier passage ne gagne rien : le cache est encore vide et n'est enregistré qu'à la fin du job. Au second passage, pip réutilise les paquets déjà téléchargés et l'installation passe de 4 à 3 s, soit environ 25 % de moins. Le gain est faible ici car VinciTasks n'a que quelques dépendances légères (Flask, pytest, ruff), et ces mesures à la seconde près varient d'une exécution à l'autre. Sur un projet avec beaucoup de dépendances, souvent lourdes, le cache fait gagner plusieurs dizaines de secondes à chaque exécution. Multiplié par le nombre de jobs de la matrice et de pushs par jour, cela accélère nettement le retour d'information aux développeurs et réduit la consommation de minutes CI. Le cache est indexé sur `requirements-dev.txt` : dès que ce fichier change, une nouvelle clé est créée et les dépendances sont réinstallées proprement.
 
+### Pipeline obligatoire avant fusion (TP 1C)
+Règles ajoutées au ruleset de `main` :
+- **Require status checks to pass** avec les checks `Lint (ruff)`, `Tests (Python 3.11)` et `Tests (Python 3.12)` : aucun code ne peut être fusionné si le lint ou les tests échouent, sur l'une ou l'autre version de Python.
+- **Require branches to be up to date before merging** : la PR doit être testée sur la dernière version de `main`, pour éviter que deux PR vertes séparément ne cassent `main` une fois combinées.
+
+Preuve du blocage : sur une PR où `test_health` est volontairement cassé, les deux jobs de test échouent (`Required checks failing`) et le bouton **Merge pull request** est grisé. La PR a ensuite été fermée sans être fusionnée.
+
+![PR bloquée par les checks obligatoires](pr-bloquee.png)
+
 ### Analyse de l'échec volontaire
 J'ai modifié `test_health` pour attendre `"ko"`. La CI a échoué : la ligne `AssertionError: assert 'ok' == 'ko'` (tests/test_tasks.py:4) indique la cause, avec le bilan `1 failed, 7 passed`. Après `git revert`, le pipeline est repassé au vert.
 
