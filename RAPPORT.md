@@ -85,6 +85,49 @@ Digest de l'image 1.0.0 :
 
 **Tag ou digest ?** Un tag (`1.0.0`, `sha-4b6a7f9`) est une étiquette lisible et mobile : on peut la déplacer vers une autre image, donc elle ne garantit pas ce qui sera déployé. Un digest est l'empreinte SHA-256 du contenu de l'image : il est immuable et désigne toujours exactement la même image, c'est pourquoi on déploie par digest. Ici, les tags `1.0.0` et `sha-4b6a7f9` pointent d'ailleurs sur le même digest, puisqu'il s'agit de la même image.
 
+### Environnements recette et production (TP 2B)
+
+| Environnement | Règles de protection | Pourquoi |
+|---|---|---|
+| `recette` | Aucune approbation ; branches autorisées : `main` et tags `v*` | Déploiement automatique pour vérifier rapidement chaque version, mais uniquement à partir de code validé |
+| `production` | **Required reviewers** : sofyane927 ; branches autorisées : `main` et tags `v*` | Aucune mise en production sans décision humaine, et jamais depuis une branche de travail |
+
+**Choix : Prevent self-review non activé.** Je travaille seul sur le dépôt : avec cette option, personne ne pourrait approuver mes déploiements. Le PDF prévoit de l'activer uniquement en binôme.
+
+### Pipeline de déploiement
+Le workflow `cd.yml` enchaîne trois jobs : `image`, puis `deploy-recette`, puis `deploy-production`.
+- Le job `image` expose deux sorties : la **version** et la **référence immuable** `ghcr.io/sofyane927/vincitasks@sha256:...`.
+- Les deux déploiements se font **par digest** (`scripts/deploy.sh`), pour installer exactement l'image construite et testée, même si un tag est déplacé entre-temps.
+- Le **test de fumée** (`scripts/smoke-test.sh`) interroge `/health` et échoue si la version qui répond n'est pas celle attendue. Testé en local : `1.0.0` attendue, OK ; `9.9.9` attendue, échec `Version inattendue`.
+- **Permissions minimales** : `contents: read` et `packages: write` pour `image` ; `contents: read` (récupérer les scripts) et `packages: read` (tirer l'image) pour les déploiements. Aucune permission par défaut (`permissions: {}`) et aucun secret en clair : seul le jeton temporaire `GITHUB_TOKEN` est utilisé.
+- Les valeurs issues du workflow sont passées aux scripts par variables d'environnement, et non insérées directement dans les commandes, pour éviter toute injection.
+- Un fichier `.gitattributes` force les scripts `.sh` en fins de ligne LF, sinon ils échoueraient sur le runner Linux.
+
+### Déroulé complet (fusion de la PR #10)
+
+| Étape | Durée | Horaire (UTC) |
+|---|---|---|
+| Construire et publier l'image | 27 s | 13:49:52 → 13:50:19 |
+| Déployer en recette (automatique) | 13 s | 13:50:25 → 13:50:38 |
+| Attente d'approbation | environ 5 min | 13:50:38 → 13:55:35 |
+| Déployer en production (après approbation) | 14 s | 13:55:35 → 13:55:49 |
+
+Le déploiement en production a été approuvé par sofyane927 avec le commentaire « Recette OK, je valide la mise en production ». L'image déployée est `ghcr.io/sofyane927/vincitasks@sha256:5ff00a62aaf0231fb64e2d87e9bcebcc7f4aa941a486e0071d89f4d16d4f8359` (version `sha-7fd3e5f`).
+
+L'automatisation est rapide (moins d'une minute de travail machine au total) : l'essentiel du délai vient de l'attente de la décision humaine, ce qui est voulu pour la production.
+
+Attente d'approbation avant la production :
+
+![Attente d'approbation](attente-approbation.png)
+
+Résumé du déploiement en production :
+
+![Résumé du déploiement](resume-deploiement.png)
+
+Pipeline complet terminé :
+
+![Pipeline complet](pipeline-complet.png)
+
 ## Jour 3 – Sécurité dans le pipeline (secrets, SAST, SCA)
 
 ## Jour 4 – DAST, non-régression, performance du pipeline
