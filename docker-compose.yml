@@ -1,0 +1,17 @@
+# Lancer VinciTasks en local en une commande :
+#   docker compose up -d --build
+#   curl http://localhost:8000/health
+#   docker compose down
+services:
+  vincitasks:
+    build:
+      context: .
+      args:
+        APP_VERSION: 0.0.0-compose
+    image: vincitasks:compose
+    container_name: vincitasks-local
+    ports:
+      - "8000:8000"
+    environment:
+      VINCITASKS_DB: /tmp/vincitasks.db
+    restart: unless-stopped

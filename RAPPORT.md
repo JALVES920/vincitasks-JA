@@ -52,6 +52,15 @@ Entre mon push et l'affichage de la croix rouge, il s'est écoulé une vingtaine
 - Faute de frappe dans le dossier du workflow (`worflows` au lieu de `workflows`), donc rien n'était commité. J'ai renommé le dossier.
 - `git revert` a ouvert Vim, que j'ai quitté sans valider. J'ai finalement commité le retour à `"ok"` à la main.
 
+### Bonus : hook pre-commit
+Le fichier `.pre-commit-config.yaml` lance ruff (même version que la CI, 0.7.4) avant chaque commit. Une erreur de lint est ainsi détectée sur le poste du développeur, avant même le push, au lieu d'attendre le retour de la CI.
+
+Activation, une seule fois par poste : `pip install pre-commit` puis `pre-commit install`.
+
+Vérification avec `pre-commit run --all-files` : `ruff ... Passed` sur le code actuel. Sur un fichier contenant un import inutilisé, le hook échoue (`Failed`, erreur `F401`) et bloque le commit.
+
+Le hook ne remplace pas la CI : il peut être contourné en local (`git commit --no-verify`) ou ne pas être installé. La CI reste le contrôle obligatoire avant la fusion.
+
 ## Jour 2 – Build, versionnement et déploiement continu
 
 ### Dockerfile
@@ -171,6 +180,18 @@ Enfin, ce chiffre ne compte que le temps entre la décision et la restauration. 
 Retour arrière réussi :
 
 ![Retour arrière réussi](rollback-reussi.png)
+
+### Bonus : docker-compose
+Le fichier `docker-compose.yml` construit et lance VinciTasks en une commande : `docker compose up -d --build`, puis `docker compose down` pour tout arrêter. Il reprend le Dockerfile (version `0.0.0-compose`, port 8000, base dans `/tmp`).
+
+Vérifié en local : `/health` renvoie `{"status":"ok","version":"0.0.0-compose"}`, le conteneur est `healthy` et tourne avec l'utilisateur 10001.
+
+### Bonus : manifestes Kubernetes
+Le dossier `k8s/` contient :
+- `deployment.yaml` : 2 réplicas de l'image **référencée par digest** (version 1.0.0). La stratégie **RollingUpdate** utilise `maxUnavailable: 0` et `maxSurge: 1` : les pods sont remplacés un par un sans jamais descendre sous 2 pods prêts, donc sans interruption de service. La **readinessProbe** sur `/health` empêche d'envoyer du trafic à un pod tant qu'il n'est pas prêt ; une **livenessProbe** redémarre un pod qui ne répond plus. Sécurité : utilisateur non root 10001, pas d'élévation de privilèges, toutes les capacités Linux retirées, limites CPU et mémoire.
+- `service.yaml` : un Service `ClusterIP` qui expose les pods sur le port 80 et répartit le trafic entre eux.
+
+Limites : les manifestes n'ont pas été appliqués, faute de cluster Kubernetes (syntaxe YAML vérifiée uniquement). Par ailleurs, la base SQLite est stockée dans `/tmp`, donc propre à chaque pod et perdue au redémarrage : en production réelle, il faudrait une base de données partagée (par exemple PostgreSQL).
 
 ## Jour 3 – Sécurité dans le pipeline (secrets, SAST, SCA)
 

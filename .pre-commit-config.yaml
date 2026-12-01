@@ -1,0 +1,9 @@
+# Hook pre-commit : lance ruff avant chaque commit.
+# Activation (une seule fois par poste) :
+#   pip install pre-commit
+#   pre-commit install
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.7.4 # même version que requirements-dev.txt
+    hooks:
+      - id: ruff
