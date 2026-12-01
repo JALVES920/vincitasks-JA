@@ -75,6 +75,16 @@ Test en local : `/health` renvoie `{"status":"ok","version":"0.0.1-local"}`, `do
 
 L'image slim est environ 8,5 fois plus légère : elle se télécharge et se déploie plus vite, et elle contient beaucoup moins d'outils inutiles en production (compilateurs, bibliothèques système), donc une surface d'attaque plus faible.
 
+### Publication sur GHCR et première version
+Le workflow `cd.yml` construit et publie l'image sur `ghcr.io/sofyane927/vincitasks` à chaque fusion dans `main` et à chaque tag `v*.*.*`. Le job `image` n'a que les permissions `contents: read` et `packages: write`. Il se connecte avec le jeton temporaire `GITHUB_TOKEN`, sans aucun secret écrit en clair. Le cache de build `type=gha` évite de reconstruire les couches qui n'ont pas changé.
+
+Après le tag `v1.0.0`, le package porte les tags `1.0.0` et `sha-4b6a7f9`. L'image tirée depuis GHCR répond bien `{"status":"ok","version":"1.0.0"}`.
+
+Digest de l'image 1.0.0 :
+`sha256:19f563cac62cc63fa777a7f78ba97d58b29a537f542d3cea2b21c741045a3ac0`
+
+**Tag ou digest ?** Un tag (`1.0.0`, `sha-4b6a7f9`) est une étiquette lisible et mobile : on peut la déplacer vers une autre image, donc elle ne garantit pas ce qui sera déployé. Un digest est l'empreinte SHA-256 du contenu de l'image : il est immuable et désigne toujours exactement la même image, c'est pourquoi on déploie par digest. Ici, les tags `1.0.0` et `sha-4b6a7f9` pointent d'ailleurs sur le même digest, puisqu'il s'agit de la même image.
+
 ## Jour 3 – Sécurité dans le pipeline (secrets, SAST, SCA)
 
 ## Jour 4 – DAST, non-régression, performance du pipeline
