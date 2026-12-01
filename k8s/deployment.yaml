@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vincitasks
+  labels:
+    app: vincitasks
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: vincitasks
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0 # jamais moins de 2 pods prêts pendant une mise à jour
+      maxSurge: 1 # un pod supplémentaire au plus pendant la bascule
+  template:
+    metadata:
+      labels:
+        app: vincitasks
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: vincitasks
+          # Image référencée par digest (version 1.0.0) : immuable
+          image: ghcr.io/sofyane927/vincitasks@sha256:19f563cac62cc63fa777a7f78ba97d58b29a537f542d3cea2b21c741045a3ac0
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: VINCITASKS_DB
+              value: /tmp/vincitasks.db
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
