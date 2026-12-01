@@ -54,6 +54,27 @@ Entre mon push et l'affichage de la croix rouge, il s'est écoulé une vingtaine
 
 ## Jour 2 – Build, versionnement et déploiement continu
 
+### Dockerfile
+- **Multi-stage** : l'étape `build` installe les dépendances dans `/install`, l'image finale ne copie que ce résultat (pas de cache pip ni de fichiers de build).
+- **Base `python:3.12-slim`** : image réduite, donc moins de paquets et moins de vulnérabilités potentielles.
+- **Utilisateur non root (UID 10001)** : si l'application est compromise, l'attaquant n'a pas les droits root dans le conteneur.
+- **gunicorn sur le port 8000** : serveur de production, contrairement au serveur de développement de Flask.
+- **`APP_VERSION`** : argument de build recopié en variable d'environnement, renvoyé par `/health` pour savoir quelle version tourne.
+- **Base SQLite dans `/tmp`** : seul dossier où l'utilisateur non root peut écrire.
+- **HEALTHCHECK sur `/health`** : Docker sait si l'application répond vraiment, pas seulement si le processus tourne.
+- **Ordre des couches** : `requirements.txt` est copié et installé avant le code, donc une modification du code ne relance pas l'installation des dépendances.
+
+Test en local : `/health` renvoie `{"status":"ok","version":"0.0.1-local"}`, `docker exec vt id` affiche `uid=10001(vincitasks)` et le healthcheck passe à `healthy`.
+
+### Taille des images
+
+| Image de base | Taille (`docker images`) |
+|---|---|
+| `python:3.12-slim` | 132 Mo |
+| `python:3.12` (complète) | 1,12 Go |
+
+L'image slim est environ 8,5 fois plus légère : elle se télécharge et se déploie plus vite, et elle contient beaucoup moins d'outils inutiles en production (compilateurs, bibliothèques système), donc une surface d'attaque plus faible.
+
 ## Jour 3 – Sécurité dans le pipeline (secrets, SAST, SCA)
 
 ## Jour 4 – DAST, non-régression, performance du pipeline
