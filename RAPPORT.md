@@ -128,6 +128,50 @@ Pipeline complet terminé :
 
 ![Pipeline complet](pipeline-complet.png)
 
+### Release automatique v1.1.0 (TP 2C)
+Le job `release` de `cd.yml` ne s'exécute que sur les tags (`if: startsWith(github.ref, 'refs/tags/v')`), après le déploiement en production, avec la seule permission `contents: write`. Il lance `gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag`.
+
+Après le tag `v1.1.0`, le pipeline a enchaîné image, recette, approbation, production, puis release. La release est publiée avec les notes générées automatiquement à partir des PR : https://github.com/sofyane927/vincitasks/releases/tag/v1.1.0. Sur `main`, le job `release` est bien ignoré (`skipped`).
+
+**Pourquoi un incrément mineur (1.0.0 → 1.1.0) ?** Selon le versionnement sémantique (MAJEUR.MINEUR.CORRECTIF), on augmente le numéro mineur quand on ajoute une fonctionnalité **compatible avec l'existant**. Le champ `priorite` est une nouveauté, mais il est facultatif et vaut `normale` par défaut : un client qui crée des tâches sans ce champ continue de fonctionner exactement comme avant. Ce n'est donc pas un correctif seul (pas un incrément de correctif), ni un changement cassant (pas un incrément majeur).
+
+### Workflow de retour arrière
+`rollback.yml` se lance à la main (`workflow_dispatch`) avec une entrée obligatoire `version`. Le job :
+- s'exécute dans l'environnement `production`, donc **avec approbation obligatoire** ;
+- vérifie le format de la version (`X.Y.Z`) ;
+- tire l'image `ghcr.io/sofyane927/vincitasks:<version>` et **échoue explicitement** avec un message clair si elle n'existe pas ;
+- récupère le digest de cette image et déploie **par digest** ;
+- lance le test de fumée avec la version demandée, puis écrit un résumé.
+
+### Exercice d'incident : retour de 1.1.0 à 1.0.0
+
+| Événement | Heure (UTC) |
+|---|---|
+| Décision de revenir à 1.0.0 (lancement de *Rollback production*) | 14:15:25 |
+| Demande d'approbation affichée | 14:15:27 |
+| Approbation (« Incident 1.1.0 : retour arrière vers 1.0.0 validé ») | environ 14:16:03 |
+| Début du job | 14:16:04 |
+| Test de fumée réussi (`1.0.0` répond) | 14:16:16 |
+
+**Temps de restauration mesuré : 51 secondes** (de la décision au test de fumée réussi).
+
+Répartition :
+- attente de l'approbation humaine : environ 37 s (plus de 70 % du total) ;
+- démarrage du runner et récupération du code : environ 5 s ;
+- tirage de l'image : 2 s, déploiement : 1 s, test de fumée : 2 s.
+
+L'image redéployée a le digest `sha256:19f563cac62c…3ac0`, exactement celui de la 1.0.0 publiée au TP 2A : c'est bien la même image qui est revenue en production, à l'octet près.
+
+**Deux idées pour réduire ce temps :**
+1. **Raccourcir l'attente de l'approbation**, qui représente la plus grande part du délai : prévoir plusieurs approbateurs d'astreinte dans l'environnement `production` (pour qu'il y ait toujours quelqu'un de disponible), ou un environnement dédié au retour arrière vers une version déjà validée, avec une approbation plus légère.
+2. **Ne plus avoir à redéployer** : garder l'ancienne version prête à côté de la nouvelle (déploiement *blue/green*). Revenir en arrière consiste alors seulement à rebasculer le trafic vers l'ancienne version, ce qui est quasi instantané. On peut aussi déclencher le retour arrière **automatiquement** quand le test de fumée échoue après un déploiement, sans attendre qu'un humain lance le workflow.
+
+Enfin, ce chiffre ne compte que le temps entre la décision et la restauration. Dans un vrai incident, il faut y ajouter le temps de **détection** du problème : une supervision avec alertes sur `/health` réduirait aussi ce délai.
+
+Retour arrière réussi :
+
+![Retour arrière réussi](rollback-reussi.png)
+
 ## Jour 3 – Sécurité dans le pipeline (secrets, SAST, SCA)
 
 ## Jour 4 – DAST, non-régression, performance du pipeline
