@@ -1,129 +1,244 @@
-# Rapport de TP – CI/CD M1
+# Rapport de TP · Chaîne CI/CD de VinciTasks
 
-Nom(s) : Sofyane Ikich
-Dépôt : https://github.com/sofyane927/vincitasks
+| | |
+|---|---|
+| **Étudiant** | Sofyane Ikich |
+| **Formation** | Mastère DevOps · Sup de Vinci 2026-2027 |
+| **Module** | CI/CD – M1 |
+| **Dépôt** | https://github.com/sofyane927/vincitasks |
+| **Modalité** | Individuel |
 
-## Jour 1 – Contrôle des changements et premier pipeline
+## Sommaire
 
-### Règles de protection choisies et justification
-- **Restrict deletions** : empêche la suppression accidentelle de la branche principale.
-- **Block force pushes** : empêche de réécrire l'historique et de faire disparaître du code.
-- **Require a pull request before merging** : empêche d'envoyer du code sans relecture, cause des incidents de production.
-- **Dismiss stale approvals** : une approbation devient invalide si du code est ajouté après la relecture.
-- **Require conversation resolution** : aucun commentaire de relecture ne peut être ignoré avant la fusion.
-- **Bypass list vide** : personne, même le propriétaire, ne peut contourner les règles.
+1. [Contexte](#contexte)
+2. [Jour 1 · Contrôle des changements et premier pipeline CI](#jour-1--contrôle-des-changements-et-premier-pipeline-ci)
+   - [TP 1A · Dépôt et règles de contribution](#tp-1a--dépôt-et-règles-de-contribution)
+   - [TP 1B · Premier pipeline d'intégration continue](#tp-1b--premier-pipeline-dintégration-continue)
+   - [TP 1C · Industrialisation du pipeline](#tp-1c--industrialisation-du-pipeline)
+   - [Bonus · Hook pre-commit](#bonus--hook-pre-commit)
+   - [Difficultés rencontrées (jour 1)](#difficultés-rencontrées-jour-1)
+3. [Jour 2 · Artefacts, versionnement et déploiement continu](#jour-2--artefacts-versionnement-et-déploiement-continu)
+   - [TP 2A · Construire et publier l'image](#tp-2a--construire-et-publier-limage)
+   - [TP 2B · Déploiement continu en recette et en production](#tp-2b--déploiement-continu-en-recette-et-en-production)
+   - [TP 2C · Release versionnée et retour arrière](#tp-2c--release-versionnée-et-retour-arrière)
+   - [Bonus · docker-compose et Kubernetes](#bonus--docker-compose-et-kubernetes)
+   - [Difficultés rencontrées (jour 2)](#difficultés-rencontrées-jour-2)
+4. [Bilan des jours 1 et 2](#bilan-des-jours-1-et-2)
+5. [Jour 3 · Sécurité dans le pipeline](#jour-3--sécurité-dans-le-pipeline-secrets-sast-sca)
+6. [Jour 4 · DAST, non-régression, performance du pipeline](#jour-4--dast-non-régression-performance-du-pipeline)
 
-**Choix : 0 approbation obligatoire.** Je travaille seul sur le dépôt, et GitHub interdit à l'auteur d'une PR de l'approuver. Un camarade (hm-950) a relu la PR et laissé un commentaire.
+## Contexte
 
-### Preuve du refus de push direct (capture)
-Un `git push` direct sur `main` est refusé (GH013 : Repository rule violations, « Changes must be made through a pull request »).
+VinciTasks est une API de gestion de tâches écrite en Python (Flask). Au départ, le code était poussé directement sur la branche principale, sans revue ni test automatique, ce qui avait causé deux incidents de production.
+
+L'objectif des deux premiers jours est de construire une chaîne CI/CD complète : aucune modification n'entre dans `main` sans revue ni tests, et chaque fusion produit une image Docker versionnée, déployée automatiquement en recette puis en production après approbation, avec une procédure de retour arrière éprouvée.
+
+---
+
+## Jour 1 · Contrôle des changements et premier pipeline CI
+
+### TP 1A · Dépôt et règles de contribution
+
+#### Règles de contribution (PR #1)
+
+- **`.github/CODEOWNERS`** désigne le responsable de chaque partie du code : `@sofyane927` pour l'ensemble du dépôt, et explicitement pour `/.github/workflows/`, car une modification des pipelines peut contourner tous les contrôles.
+- **`.github/pull_request_template.md`** impose une structure à chaque PR : *Pourquoi*, *Quoi*, *Comment tester* (tests, CI au vert) et *Impact sécurité* (aucun secret, dépendances justifiées). Ce modèle a été utilisé dans les PR suivantes.
+
+#### Protection de la branche `main`
+
+Ruleset `protect-main`, actif sur la branche par défaut :
+
+| Règle | Réglage | Risque couvert |
+|---|---|---|
+| Restrict deletions | Activé | Suppression accidentelle ou malveillante de la branche principale |
+| Block force pushes | Activé | Réécriture de l'historique et disparition de code déjà validé |
+| Require a pull request before merging | Activé, 0 approbation (voir ci-dessous) | Code envoyé en production sans passer par une revue ni par la CI |
+| Dismiss stale pull request approvals | Activé | Code ajouté après la relecture, donc fusionné sans avoir été relu |
+| Require review from Code Owners | Activé | Modification d'une zone sensible (les workflows) sans l'accord de son responsable |
+| Require conversation resolution | Activé | Remarque de relecture ignorée au moment de la fusion |
+| Require status checks to pass | Activé au TP 1C | Fusion d'un code qui ne passe pas le lint ou les tests |
+| Liste de contournement (bypass) | Vide | Personne, propriétaire compris, ne peut passer outre les règles |
+
+**Choix : 0 approbation obligatoire.** Je travaille seul sur le dépôt, et GitHub n'autorise pas l'auteur d'une PR à l'approuver. Conformément à l'énoncé, la relecture a été faite par un camarade (hm-950) en commentaire. La règle *Require review from Code Owners* prendra tout son sens en équipe, quand l'auteur d'une modification ne sera pas le propriétaire du code concerné.
+
+#### Preuve du refus de push direct
+
+Un `git push` direct sur `main` est refusé par GitHub (`GH013: Repository rule violations`, « Changes must be made through a pull request ») :
 
 ![Refus du push direct](refus-push-direct.png)
 
-### Durée du pipeline avant / après cache
-- Premier pipeline (sans cache) : durée totale du job 8 s, dont 4 s pour l'étape `pip install`.
-- Mesures avec le cache pip activé (job `Tests (Python 3.12)`, étape « Installer les dépendances ») :
+#### Première PR fonctionnelle : champ priorité (PR #2)
+
+Ajout d'un champ `priority` (valeurs `basse`, `normale`, `haute`, valeur par défaut `normale`) sur la branche `feat/priorite-taches` :
+
+- `app/db.py` : colonne `priority TEXT NOT NULL DEFAULT 'normale'` ;
+- `app/routes.py` : lecture du champ, validation (réponse **400** si la valeur est inconnue), ajout dans `_to_dict` ;
+- `tests/test_tasks.py` : deux tests, `test_default_priority` (priorité `normale` par défaut) et `test_invalid_priority` (valeur `urgente` refusée avec le code 400).
+
+Commits au format *Conventional Commits* : `feat: ajout du champ priorite`, puis `test: ajout des tests sur la priorite des taches`. La PR utilise le modèle (cases *Tests unitaires* et *Aucun secret* cochées) et a été relue et commentée par hm-950 avant la fusion.
+
+### TP 1B · Premier pipeline d'intégration continue
+
+Le workflow `.github/workflows/ci.yml` se déclenche sur chaque push et chaque PR vers `main`, avec la seule permission `contents: read`. Il installe les dépendances, lance `ruff check .` puis `pytest --junitxml=rapport-tests.xml`.
+
+**Première exécution :** durée totale du job **8 s**, dont **4 s** pour l'étape `pip install`.
+
+#### Analyse de l'échec volontaire
+
+`test_health` a été modifié pour attendre `"status" == "ko"`. La CI a échoué, et la cause apparaît directement dans les logs :
+
+```
+AssertionError: assert 'ok' == 'ko'   (tests/test_tasks.py:4)
+1 failed, 7 passed
+```
+
+La modification a ensuite été annulée (retour à `"ok"`, voir les difficultés rencontrées) et le pipeline est repassé au vert.
+
+**Délai de détection :** une vingtaine de secondes entre le push et l'apparition de la croix rouge (l'exécution CI a duré 15 s). Ce délai est déterminant pour l'équipe : plus une erreur est signalée tôt, moins elle coûte à corriger. Le développeur a encore le contexte en tête, personne n'a construit de code par-dessus, et le code défaillant n'atteint jamais la branche principale.
+
+### TP 1C · Industrialisation du pipeline
+
+#### Structure du workflow
+
+| Élément | Mise en œuvre | Intérêt |
+|---|---|---|
+| Job `lint` | `Lint (ruff)` | Rejeter rapidement un code mal écrit, avant de lancer les tests |
+| Job `test` | `needs: lint`, matrice Python **3.11** et **3.12**, `fail-fast: false` | Garantir le fonctionnement sur les deux versions supportées ; voir le résultat des deux même si l'une échoue |
+| Artefact JUnit | `actions/upload-artifact@v4` avec `if: always()` (`rapport-tests-py3.11`, `rapport-tests-py3.12`) | Conserver le rapport de tests, surtout en cas d'échec |
+| Cache pip | `cache: pip`, clé basée sur `requirements-dev.txt` | Accélérer l'installation des dépendances |
+| `concurrency` | `group: ci-${{ github.ref }}`, `cancel-in-progress: true` | Annuler une exécution devenue obsolète quand un nouveau commit arrive sur la même branche |
+| Badge | En tête du `README.md` | Rendre l'état de la CI visible au premier coup d'œil |
+
+#### Mesures du cache pip
+
+Job `Tests (Python 3.12)`, étape « Installer les dépendances » :
 
 | Exécution | Durée de `pip install` |
 |---|---|
 | Sans cache (TP 1B) | 4 s |
-| Cache activé, premier passage (cache vide, créé en fin de job) | 4 s |
+| Cache activé, premier passage (cache vide, enregistré en fin de job) | 4 s |
 | Cache activé, second passage (`Cache restored from key`) | 3 s |
 
-Le premier passage ne gagne rien : le cache est encore vide et n'est enregistré qu'à la fin du job. Au second passage, pip réutilise les paquets déjà téléchargés et l'installation passe de 4 à 3 s, soit environ 25 % de moins. Le gain est faible ici car VinciTasks n'a que quelques dépendances légères (Flask, pytest, ruff), et ces mesures à la seconde près varient d'une exécution à l'autre. Sur un projet avec beaucoup de dépendances, souvent lourdes, le cache fait gagner plusieurs dizaines de secondes à chaque exécution. Multiplié par le nombre de jobs de la matrice et de pushs par jour, cela accélère nettement le retour d'information aux développeurs et réduit la consommation de minutes CI. Le cache est indexé sur `requirements-dev.txt` : dès que ce fichier change, une nouvelle clé est créée et les dépendances sont réinstallées proprement.
+Le premier passage ne gagne rien : le cache est encore vide et n'est enregistré qu'à la fin du job. Au second passage, pip réutilise les paquets déjà téléchargés et l'installation passe de 4 à 3 s, soit environ 25 % de moins.
 
-### Pipeline obligatoire avant fusion (TP 1C)
+Le gain est faible ici, car VinciTasks n'a que quelques dépendances légères, et des mesures à la seconde près varient d'une exécution à l'autre. Sur un projet aux dépendances nombreuses ou lourdes, le cache fait gagner plusieurs dizaines de secondes par job. Multiplié par le nombre de jobs de la matrice et de pushs quotidiens, il accélère nettement le retour d'information et réduit la consommation de minutes CI. La clé étant calculée sur `requirements-dev.txt`, toute modification des dépendances crée un nouveau cache.
+
+#### Pipeline obligatoire avant fusion
+
 Règles ajoutées au ruleset de `main` :
-- **Require status checks to pass** avec les checks `Lint (ruff)`, `Tests (Python 3.11)` et `Tests (Python 3.12)` : aucun code ne peut être fusionné si le lint ou les tests échouent, sur l'une ou l'autre version de Python.
-- **Require branches to be up to date before merging** : la PR doit être testée sur la dernière version de `main`, pour éviter que deux PR vertes séparément ne cassent `main` une fois combinées.
 
-Preuve du blocage : sur une PR où `test_health` est volontairement cassé, les deux jobs de test échouent (`Required checks failing`) et le bouton **Merge pull request** est grisé. La PR a ensuite été fermée sans être fusionnée.
+- **Require status checks to pass**, avec `Lint (ruff)`, `Tests (Python 3.11)` et `Tests (Python 3.12)` : aucun code ne peut être fusionné si le lint ou les tests échouent, sur l'une ou l'autre version de Python ;
+- **Require branches to be up to date before merging** : la PR doit être testée sur la dernière version de `main`, pour éviter que deux PR validées séparément ne cassent `main` une fois combinées.
+
+**Preuve du blocage :** sur une PR où `test_health` est volontairement cassé (PR #6), les deux jobs de test échouent (`Required checks failing`) et le bouton **Merge pull request** est grisé. La PR a été fermée sans être fusionnée.
 
 ![PR bloquée par les checks obligatoires](pr-bloquee.png)
 
-### Analyse de l'échec volontaire
-J'ai modifié `test_health` pour attendre `"ko"`. La CI a échoué : la ligne `AssertionError: assert 'ok' == 'ko'` (tests/test_tasks.py:4) indique la cause, avec le bilan `1 failed, 7 passed`. Après `git revert`, le pipeline est repassé au vert.
+### Bonus · Hook pre-commit
 
-Entre mon push et l'affichage de la croix rouge, il s'est écoulé une vingtaine de secondes (l'exécution CI a duré 15 s). Cette durée est importante : plus l'erreur est signalée tôt, plus elle est simple à corriger. Le développeur a encore le contexte en tête, personne n'a bâti du code par-dessus, et le code défaillant n'atteint jamais la branche principale.
+Le fichier `.pre-commit-config.yaml` lance ruff (version 0.7.4, identique à la CI) avant chaque commit. Une erreur de lint est ainsi détectée sur le poste du développeur, avant même le push.
 
-### Difficultés rencontrées
-- Le premier `git push` a échoué (Permission denied (publickey)) faute de clé SSH. J'ai généré une clé ed25519 et ajouté la clé publique dans GitHub.
-- Ruff signalait l'absence de saut de ligne en fin de fichier (W292), corrigé avec `ruff check . --fix`.
-- Faute de frappe dans le dossier du workflow (`worflows` au lieu de `workflows`), donc rien n'était commité. J'ai renommé le dossier.
-- `git revert` a ouvert Vim, que j'ai quitté sans valider. J'ai finalement commité le retour à `"ok"` à la main.
+- Activation, une fois par poste : `pip install pre-commit`, puis `pre-commit install`.
+- Vérification avec `pre-commit run --all-files` : `ruff ... Passed` sur le code actuel. Sur un fichier contenant un import inutilisé, le hook échoue (`Failed`, règle `F401`) et bloque le commit.
 
-### Bonus : hook pre-commit
-Le fichier `.pre-commit-config.yaml` lance ruff (même version que la CI, 0.7.4) avant chaque commit. Une erreur de lint est ainsi détectée sur le poste du développeur, avant même le push, au lieu d'attendre le retour de la CI.
+Le hook ne remplace pas la CI : il peut être contourné (`git commit --no-verify`) ou ne pas être installé. La CI reste le contrôle obligatoire avant la fusion.
 
-Activation, une seule fois par poste : `pip install pre-commit` puis `pre-commit install`.
+### Difficultés rencontrées (jour 1)
 
-Vérification avec `pre-commit run --all-files` : `ruff ... Passed` sur le code actuel. Sur un fichier contenant un import inutilisé, le hook échoue (`Failed`, erreur `F401`) et bloque le commit.
+| Problème | Cause | Solution |
+|---|---|---|
+| Premier `git push` refusé (`Permission denied (publickey)`) | Aucune clé SSH configurée | Génération d'une clé ed25519 et ajout de la clé publique dans GitHub |
+| Ruff en échec (règle `W292`) | Absence de saut de ligne en fin de fichier | Correction avec `ruff check . --fix` |
+| Le workflow n'était pas pris en compte | Faute de frappe dans le dossier (`worflows` au lieu de `workflows`) | Renommage du dossier |
+| `git revert HEAD` sans effet | L'éditeur Vim s'est ouvert et a été quitté sans valider | Retour à `"ok"` commité manuellement |
 
-Le hook ne remplace pas la CI : il peut être contourné en local (`git commit --no-verify`) ou ne pas être installé. La CI reste le contrôle obligatoire avant la fusion.
+---
 
-## Jour 2 – Build, versionnement et déploiement continu
+## Jour 2 · Artefacts, versionnement et déploiement continu
 
-### Dockerfile
-- **Multi-stage** : l'étape `build` installe les dépendances dans `/install`, l'image finale ne copie que ce résultat (pas de cache pip ni de fichiers de build).
-- **Base `python:3.12-slim`** : image réduite, donc moins de paquets et moins de vulnérabilités potentielles.
-- **Utilisateur non root (UID 10001)** : si l'application est compromise, l'attaquant n'a pas les droits root dans le conteneur.
-- **gunicorn sur le port 8000** : serveur de production, contrairement au serveur de développement de Flask.
-- **`APP_VERSION`** : argument de build recopié en variable d'environnement, renvoyé par `/health` pour savoir quelle version tourne.
-- **Base SQLite dans `/tmp`** : seul dossier où l'utilisateur non root peut écrire.
-- **HEALTHCHECK sur `/health`** : Docker sait si l'application répond vraiment, pas seulement si le processus tourne.
-- **Ordre des couches** : `requirements.txt` est copié et installé avant le code, donc une modification du code ne relance pas l'installation des dépendances.
+### TP 2A · Construire et publier l'image
 
-Test en local : `/health` renvoie `{"status":"ok","version":"0.0.1-local"}`, `docker exec vt id` affiche `uid=10001(vincitasks)` et le healthcheck passe à `healthy`.
+#### Dockerfile
 
-### Taille des images
+| Exigence | Mise en œuvre | Justification |
+|---|---|---|
+| Multi-stage | Étape `build` qui installe les dépendances dans `/install` ; l'image finale ne copie que ce résultat | Aucun cache ni outil de build dans l'image livrée |
+| Image de base | `python:3.12-slim` | Moins de paquets, donc une image plus légère et moins de vulnérabilités potentielles |
+| Utilisateur non root | UID `10001` | Si l'application est compromise, l'attaquant n'a pas les droits root dans le conteneur |
+| Serveur | `gunicorn -b 0.0.0.0:8000 wsgi:app` | Serveur de production, contrairement au serveur de développement de Flask |
+| Version | Argument de build `APP_VERSION` recopié en variable d'environnement | `/health` indique quelle version tourne réellement |
+| Base de données | `VINCITASKS_DB=/tmp/vincitasks.db` | Seul emplacement accessible en écriture à l'utilisateur non root |
+| Santé | `HEALTHCHECK` qui appelle `/health` (en Python, l'image slim ne contenant pas `curl`) | Docker sait si l'application répond, pas seulement si le processus tourne |
+| Cache des couches | `requirements.txt` copié et installé avant le code | Une modification du code ne relance pas l'installation des dépendances |
+
+Le `.dockerignore` exclut notamment `.git`, `.venv`, `tests`, `*.db`, les caches et la documentation.
+
+**Test en local :** `/health` renvoie `{"status":"ok","version":"0.0.1-local"}`, `docker exec vt id` affiche `uid=10001(vincitasks)` et le healthcheck passe à l'état `healthy`.
+
+#### Taille des images
 
 | Image de base | Taille (`docker images`) |
 |---|---|
 | `python:3.12-slim` | 132 Mo |
 | `python:3.12` (complète) | 1,12 Go |
 
-L'image slim est environ 8,5 fois plus légère : elle se télécharge et se déploie plus vite, et elle contient beaucoup moins d'outils inutiles en production (compilateurs, bibliothèques système), donc une surface d'attaque plus faible.
+L'image slim est environ 8,5 fois plus légère : elle se télécharge et se déploie plus vite, et elle ne contient pas les outils inutiles en production (compilateurs, bibliothèques système), ce qui réduit la surface d'attaque.
 
-### Publication sur GHCR et première version
-Le workflow `cd.yml` construit et publie l'image sur `ghcr.io/sofyane927/vincitasks` à chaque fusion dans `main` et à chaque tag `v*.*.*`. Le job `image` n'a que les permissions `contents: read` et `packages: write`. Il se connecte avec le jeton temporaire `GITHUB_TOKEN`, sans aucun secret écrit en clair. Le cache de build `type=gha` évite de reconstruire les couches qui n'ont pas changé.
+#### Publication sur GHCR
 
-Après le tag `v1.0.0`, le package porte les tags `1.0.0` et `sha-4b6a7f9`. L'image tirée depuis GHCR répond bien `{"status":"ok","version":"1.0.0"}`.
+Le workflow `cd.yml` construit et publie l'image sur `ghcr.io/sofyane927/vincitasks` à chaque fusion dans `main` et à chaque tag `v*.*.*` :
+
+- permissions du job `image` limitées à `contents: read` et `packages: write` ;
+- Buildx (`docker/setup-buildx-action@v3`) et connexion à GHCR avec le jeton temporaire `GITHUB_TOKEN`, sans aucun secret écrit en clair ;
+- tags calculés par `docker/metadata-action@v5` : `type=sha` et `type=semver,pattern={{version}}` ;
+- `APP_VERSION` transmise en `build-args` ;
+- cache de build `type=gha` (`mode=max`), qui évite de reconstruire les couches inchangées.
+
+#### Première version : v1.0.0
+
+Après le tag annoté `v1.0.0`, le package porte les tags `1.0.0` et `sha-4b6a7f9`. L'image tirée depuis GHCR répond `{"status":"ok","version":"1.0.0"}`.
 
 Digest de l'image 1.0.0 :
 `sha256:19f563cac62cc63fa777a7f78ba97d58b29a537f542d3cea2b21c741045a3ac0`
 
-**Tag ou digest ?** Un tag (`1.0.0`, `sha-4b6a7f9`) est une étiquette lisible et mobile : on peut la déplacer vers une autre image, donc elle ne garantit pas ce qui sera déployé. Un digest est l'empreinte SHA-256 du contenu de l'image : il est immuable et désigne toujours exactement la même image, c'est pourquoi on déploie par digest. Ici, les tags `1.0.0` et `sha-4b6a7f9` pointent d'ailleurs sur le même digest, puisqu'il s'agit de la même image.
+**Tag ou digest ?** Un tag (`1.0.0`, `sha-4b6a7f9`) est une étiquette lisible mais mobile : il peut être déplacé vers une autre image et ne garantit donc pas ce qui sera déployé. Un digest est l'empreinte SHA-256 du contenu de l'image : il est immuable et désigne toujours exactement la même image, c'est pourquoi on déploie par digest. Ici, les tags `1.0.0` et `sha-4b6a7f9` pointent d'ailleurs vers le même digest, puisqu'il s'agit de la même image.
 
-### Environnements recette et production (TP 2B)
+### TP 2B · Déploiement continu en recette et en production
 
-| Environnement | Règles de protection | Pourquoi |
+#### Environnements
+
+| Environnement | Règles de protection | Justification |
 |---|---|---|
-| `recette` | Aucune approbation ; branches autorisées : `main` et tags `v*` | Déploiement automatique pour vérifier rapidement chaque version, mais uniquement à partir de code validé |
+| `recette` | Aucune approbation ; branches autorisées : `main` et tags `v*` | Déploiement automatique pour vérifier rapidement chaque version, uniquement à partir de code validé |
 | `production` | **Required reviewers** : sofyane927 ; branches autorisées : `main` et tags `v*` | Aucune mise en production sans décision humaine, et jamais depuis une branche de travail |
 
-**Choix : Prevent self-review non activé.** Je travaille seul sur le dépôt : avec cette option, personne ne pourrait approuver mes déploiements. Le PDF prévoit de l'activer uniquement en binôme.
+**Choix : Prevent self-review non activé.** Travaillant seul, j'aurais été dans l'impossibilité d'approuver mes propres déploiements. L'énoncé prévoit de l'activer en binôme.
 
-### Pipeline de déploiement
-Le workflow `cd.yml` enchaîne trois jobs : `image`, puis `deploy-recette`, puis `deploy-production`.
-- Le job `image` expose deux sorties : la **version** et la **référence immuable** `ghcr.io/sofyane927/vincitasks@sha256:...`.
-- Les deux déploiements se font **par digest** (`scripts/deploy.sh`), pour installer exactement l'image construite et testée, même si un tag est déplacé entre-temps.
-- Le **test de fumée** (`scripts/smoke-test.sh`) interroge `/health` et échoue si la version qui répond n'est pas celle attendue. Testé en local : `1.0.0` attendue, OK ; `9.9.9` attendue, échec `Version inattendue`. L'application met une à deux secondes à démarrer : le premier appel échoue souvent (`curl: (56) Connection reset by peer`), c'est pourquoi le script réessaie jusqu'à 20 fois, toutes les 2 secondes. Le script du PDF n'affichait rien en cas de succès, ce qui rendait le journal trompeur ; il indique maintenant chaque nouvel essai et le succès (`Test de fumée OK (essai 2) : {"status":"ok","version":"..."}`).
-- **Permissions minimales** : `contents: read` et `packages: write` pour `image` ; `contents: read` (récupérer les scripts) et `packages: read` (tirer l'image) pour les déploiements. Aucune permission par défaut (`permissions: {}`) et aucun secret en clair : seul le jeton temporaire `GITHUB_TOKEN` est utilisé.
-- Les valeurs issues du workflow sont passées aux scripts par variables d'environnement, et non insérées directement dans les commandes, pour éviter toute injection.
-- Un fichier `.gitattributes` force les scripts `.sh` en fins de ligne LF, sinon ils échoueraient sur le runner Linux.
+#### Pipeline de déploiement
 
-### Déroulé complet (fusion de la PR #10)
+`cd.yml` enchaîne trois jobs : `image`, puis `deploy-recette`, puis `deploy-production`.
+
+- **Sorties du job `image`** : la version (`steps.meta.outputs.version`) et la référence immuable `ghcr.io/sofyane927/vincitasks@sha256:...` (sortie `digest` de `build-push-action`).
+- **Déploiement par digest** (`scripts/deploy.sh`) : on installe exactement l'image construite, même si un tag est déplacé entre-temps.
+- **Test de fumée** (`scripts/smoke-test.sh`) : il interroge `/health` jusqu'à 20 fois, toutes les 2 secondes, et échoue si l'application ne répond pas ou si la version qui répond n'est pas celle attendue. Testé en local : version `1.0.0` attendue, succès ; version `9.9.9` attendue, échec `Version inattendue`.
+- **Permissions minimales** : `contents: read` et `packages: write` pour `image` ; `contents: read` (lecture des scripts) et `packages: read` (téléchargement de l'image) pour les déploiements ; aucune permission par défaut (`permissions: {}`).
+- **Aucun secret en clair** : seul le jeton temporaire `GITHUB_TOKEN` est utilisé.
+- **Prévention des injections** : les valeurs issues du workflow sont transmises aux scripts par variables d'environnement, jamais insérées directement dans les commandes.
+- **Compatibilité Windows/Linux** : `.gitattributes` force les scripts `.sh` en fins de ligne LF, sans quoi ils échoueraient sur le runner Linux.
+- **Traçabilité** : le job de production écrit un résumé dans `$GITHUB_STEP_SUMMARY` (image, version, commit, auteur).
+
+#### Déroulé complet (fusion de la PR #10)
 
 | Étape | Durée | Horaire (UTC) |
 |---|---|---|
 | Construire et publier l'image | 27 s | 13:49:52 → 13:50:19 |
 | Déployer en recette (automatique) | 13 s | 13:50:25 → 13:50:38 |
 | Attente d'approbation | environ 5 min | 13:50:38 → 13:55:35 |
-| Déployer en production (après approbation) | 14 s | 13:55:35 → 13:55:49 |
+| Déployer en production | 14 s | 13:55:35 → 13:55:49 |
 
-Le déploiement en production a été approuvé par sofyane927 avec le commentaire « Recette OK, je valide la mise en production ». L'image déployée est `ghcr.io/sofyane927/vincitasks@sha256:5ff00a62aaf0231fb64e2d87e9bcebcc7f4aa941a486e0071d89f4d16d4f8359` (version `sha-7fd3e5f`).
+Le déploiement en production a été approuvé par sofyane927 avec le commentaire « Recette OK, je valide la mise en production ». Image déployée : `ghcr.io/sofyane927/vincitasks@sha256:5ff00a62aaf0231fb64e2d87e9bcebcc7f4aa941a486e0071d89f4d16d4f8359` (version `sha-7fd3e5f`).
 
-L'automatisation est rapide (moins d'une minute de travail machine au total) : l'essentiel du délai vient de l'attente de la décision humaine, ce qui est voulu pour la production.
+L'automatisation est rapide (moins d'une minute de travail machine) : l'essentiel du délai vient de la décision humaine, ce qui est voulu pour la production.
 
 Attente d'approbation avant la production :
 
@@ -137,22 +252,29 @@ Pipeline complet terminé :
 
 ![Pipeline complet](pipeline-complet.png)
 
-### Release automatique v1.1.0 (TP 2C)
-Le job `release` de `cd.yml` ne s'exécute que sur les tags (`if: startsWith(github.ref, 'refs/tags/v')`), après le déploiement en production, avec la seule permission `contents: write`. Il lance `gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag`.
+### TP 2C · Release versionnée et retour arrière
 
-Après le tag `v1.1.0`, le pipeline a enchaîné image, recette, approbation, production, puis release. La release est publiée avec les notes générées automatiquement à partir des PR : https://github.com/sofyane927/vincitasks/releases/tag/v1.1.0. Sur `main`, le job `release` est bien ignoré (`skipped`).
+#### Release automatique v1.1.0
 
-**Pourquoi un incrément mineur (1.0.0 → 1.1.0) ?** Selon le versionnement sémantique (MAJEUR.MINEUR.CORRECTIF), on augmente le numéro mineur quand on ajoute une fonctionnalité **compatible avec l'existant**. Le champ `priorite` est une nouveauté, mais il est facultatif et vaut `normale` par défaut : un client qui crée des tâches sans ce champ continue de fonctionner exactement comme avant. Ce n'est donc pas un correctif seul (pas un incrément de correctif), ni un changement cassant (pas un incrément majeur).
+Le job `release` de `cd.yml` ne s'exécute que sur les tags (`if: startsWith(github.ref, 'refs/tags/v')`), après la production, avec la seule permission `contents: write`. Il lance `gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag`.
 
-### Workflow de retour arrière
-`rollback.yml` se lance à la main (`workflow_dispatch`) avec une entrée obligatoire `version`. Le job :
-- s'exécute dans l'environnement `production`, donc **avec approbation obligatoire** ;
-- vérifie le format de la version (`X.Y.Z`) ;
-- tire l'image `ghcr.io/sofyane927/vincitasks:<version>` et **échoue explicitement** avec un message clair si elle n'existe pas ;
-- récupère le digest de cette image et déploie **par digest** ;
-- lance le test de fumée avec la version demandée, puis écrit un résumé.
+Après le tag `v1.1.0`, le pipeline a enchaîné image, recette, approbation, production, puis release. La release est publiée avec des notes générées automatiquement à partir des PR : https://github.com/sofyane927/vincitasks/releases/tag/v1.1.0. Sur `main`, le job `release` est bien ignoré (`skipped`).
 
-### Exercice d'incident : retour de 1.1.0 à 1.0.0
+**Pourquoi un incrément mineur (1.0.0 → 1.1.0) ?** Selon le versionnement sémantique (MAJEUR.MINEUR.CORRECTIF), on incrémente le numéro mineur lors de l'ajout d'une fonctionnalité **rétrocompatible**. Le champ `priorite` est une nouveauté, mais il est facultatif et vaut `normale` par défaut : un client qui crée des tâches sans ce champ fonctionne exactement comme avant. Il ne s'agit donc ni d'un simple correctif (incrément correctif), ni d'un changement cassant (incrément majeur).
+
+#### Workflow de retour arrière
+
+`rollback.yml` se lance manuellement (`workflow_dispatch`) avec une entrée obligatoire `version`. Le job :
+
+1. s'exécute dans l'environnement `production`, donc **avec approbation obligatoire** ;
+2. vérifie le format de la version (`X.Y.Z`) ;
+3. tire l'image `ghcr.io/sofyane927/vincitasks:<version>` et **échoue explicitement**, avec un message clair, si elle n'existe pas ;
+4. récupère le digest de cette image et la déploie **par digest** ;
+5. lance le test de fumée sur la version demandée, puis écrit un résumé.
+
+#### Exercice d'incident : retour de 1.1.0 à 1.0.0
+
+Scénario : la version 1.1.0 est déclarée défectueuse par le support ; il faut revenir à la 1.0.0.
 
 | Événement | Heure (UTC) |
 |---|---|
@@ -160,39 +282,69 @@ Après le tag `v1.1.0`, le pipeline a enchaîné image, recette, approbation, pr
 | Demande d'approbation affichée | 14:15:27 |
 | Approbation (« Incident 1.1.0 : retour arrière vers 1.0.0 validé ») | environ 14:16:03 |
 | Début du job | 14:16:04 |
-| Test de fumée réussi (`1.0.0` répond) | 14:16:16 |
+| Test de fumée réussi (la version `1.0.0` répond) | 14:16:16 |
 
-**Temps de restauration mesuré : 51 secondes** (de la décision au test de fumée réussi).
+**Temps de restauration mesuré : 51 secondes**, de la décision au test de fumée réussi.
 
-Répartition :
-- attente de l'approbation humaine : environ 37 s (plus de 70 % du total) ;
-- démarrage du runner et récupération du code : environ 5 s ;
-- tirage de l'image : 2 s, déploiement : 1 s, test de fumée : 2 s.
+| Phase | Durée | Part du total |
+|---|---|---|
+| Attente de l'approbation humaine | environ 37 s | plus de 70 % |
+| Démarrage du runner et récupération du code | environ 5 s | environ 10 % |
+| Téléchargement de l'image, déploiement, test de fumée | 2 s + 1 s + 2 s | environ 10 % |
 
-L'image redéployée a le digest `sha256:19f563cac62c…3ac0`, exactement celui de la 1.0.0 publiée au TP 2A : c'est bien la même image qui est revenue en production, à l'octet près.
+L'image redéployée a le digest `sha256:19f563cac62c…3ac0`, identique à celui de la 1.0.0 publiée au TP 2A : c'est exactement la même image qui est revenue en production.
 
-**Deux idées pour réduire ce temps :**
-1. **Raccourcir l'attente de l'approbation**, qui représente la plus grande part du délai : prévoir plusieurs approbateurs d'astreinte dans l'environnement `production` (pour qu'il y ait toujours quelqu'un de disponible), ou un environnement dédié au retour arrière vers une version déjà validée, avec une approbation plus légère.
-2. **Ne plus avoir à redéployer** : garder l'ancienne version prête à côté de la nouvelle (déploiement *blue/green*). Revenir en arrière consiste alors seulement à rebasculer le trafic vers l'ancienne version, ce qui est quasi instantané. On peut aussi déclencher le retour arrière **automatiquement** quand le test de fumée échoue après un déploiement, sans attendre qu'un humain lance le workflow.
+**Pistes pour réduire ce temps :**
 
-Enfin, ce chiffre ne compte que le temps entre la décision et la restauration. Dans un vrai incident, il faut y ajouter le temps de **détection** du problème : une supervision avec alertes sur `/health` réduirait aussi ce délai.
+1. **Raccourcir l'attente de l'approbation**, qui représente la plus grande part du délai : désigner plusieurs approbateurs d'astreinte sur l'environnement `production`, ou prévoir un environnement dédié au retour arrière vers une version déjà validée, avec une approbation allégée.
+2. **Supprimer le redéploiement** : conserver l'ancienne version active à côté de la nouvelle (déploiement *blue/green*). Le retour arrière se résume alors à rebasculer le trafic, ce qui est quasi instantané. Le retour arrière peut aussi être déclenché **automatiquement** si le test de fumée échoue après un déploiement.
 
-Retour arrière réussi :
+Ce chiffre ne couvre que l'intervalle entre la décision et la restauration. Dans un incident réel, il faut y ajouter le temps de **détection** : une supervision avec alertes sur `/health` réduirait aussi ce délai.
 
 ![Retour arrière réussi](rollback-reussi.png)
 
-### Bonus : docker-compose
-Le fichier `docker-compose.yml` construit et lance VinciTasks en une commande : `docker compose up -d --build`, puis `docker compose down` pour tout arrêter. Il reprend le Dockerfile (version `0.0.0-compose`, port 8000, base dans `/tmp`).
+### Bonus · docker-compose et Kubernetes
 
-Vérifié en local : `/health` renvoie `{"status":"ok","version":"0.0.0-compose"}`, le conteneur est `healthy` et tourne avec l'utilisateur 10001.
+#### docker-compose
 
-### Bonus : manifestes Kubernetes
+Le fichier `docker-compose.yml` construit et lance VinciTasks en une commande (`docker compose up -d --build`, puis `docker compose down`). Vérifié en local : `/health` renvoie `{"status":"ok","version":"0.0.0-compose"}`, le conteneur est `healthy` et tourne avec l'utilisateur 10001.
+
+#### Manifestes Kubernetes
+
 Le dossier `k8s/` contient :
-- `deployment.yaml` : 2 réplicas de l'image **référencée par digest** (version 1.0.0). La stratégie **RollingUpdate** utilise `maxUnavailable: 0` et `maxSurge: 1` : les pods sont remplacés un par un sans jamais descendre sous 2 pods prêts, donc sans interruption de service. La **readinessProbe** sur `/health` empêche d'envoyer du trafic à un pod tant qu'il n'est pas prêt ; une **livenessProbe** redémarre un pod qui ne répond plus. Sécurité : utilisateur non root 10001, pas d'élévation de privilèges, toutes les capacités Linux retirées, limites CPU et mémoire.
-- `service.yaml` : un Service `ClusterIP` qui expose les pods sur le port 80 et répartit le trafic entre eux.
 
-Limites : les manifestes n'ont pas été appliqués, faute de cluster Kubernetes (syntaxe YAML vérifiée uniquement). Par ailleurs, la base SQLite est stockée dans `/tmp`, donc propre à chaque pod et perdue au redémarrage : en production réelle, il faudrait une base de données partagée (par exemple PostgreSQL).
+- **`deployment.yaml`** : 2 réplicas de l'image **référencée par digest** (version 1.0.0).
+  - Stratégie **RollingUpdate** avec `maxUnavailable: 0` et `maxSurge: 1` : les pods sont remplacés un par un, sans jamais descendre sous 2 pods prêts, donc sans interruption de service.
+  - **readinessProbe** sur `/health` : aucun trafic n'est envoyé à un pod tant qu'il n'est pas prêt. Une **livenessProbe** redémarre un pod qui ne répond plus.
+  - Sécurité : utilisateur non root (10001), pas d'élévation de privilèges, toutes les capacités Linux retirées, limites CPU et mémoire.
+- **`service.yaml`** : un Service `ClusterIP` qui expose les pods sur le port 80 et répartit le trafic entre eux.
 
-## Jour 3 – Sécurité dans le pipeline (secrets, SAST, SCA)
+**Limites :** faute de cluster Kubernetes disponible, les manifestes n'ont pas été appliqués (seule la syntaxe YAML a été vérifiée). Par ailleurs, la base SQLite est stockée dans `/tmp`, donc propre à chaque pod et perdue à chaque redémarrage : en production réelle, une base de données partagée (par exemple PostgreSQL) serait nécessaire.
 
-## Jour 4 – DAST, non-régression, performance du pipeline
+### Difficultés rencontrées (jour 2)
+
+| Problème | Cause | Solution |
+|---|---|---|
+| L'environnement `production` ne demandait pas d'approbation | Le reviewer avait été saisi sans être sélectionné dans la liste, la règle n'était pas enregistrée | Vérification de la configuration via l'API GitHub avant la fusion, puis correction ; sans cela, la production aurait été déployée sans contrôle humain |
+| Journal du test de fumée trompeur (`curl: (56) Connection reset by peer`) alors que l'étape réussissait | L'application met une à deux secondes à démarrer et le script fourni n'affichait rien en cas de succès | Le script affiche désormais chaque nouvel essai et le succès (PR #15), par exemple `Test de fumée OK (essai 2) : {"status":"ok","version":"sha-89829f2"}` |
+| Chaque fusion dans `main` relance le déploiement, y compris pour de la documentation | Le CD se déclenche sur tout push dans `main` | Après l'incident, les déploiements en production suivants (rapport, bonus, correctif du journal) ont été **refusés** pour maintenir la 1.0.0 ; amélioration possible : `paths-ignore` sur la documentation |
+| Manifestes Kubernetes non testables | Aucun cluster disponible | Limite indiquée dans le rapport ; syntaxe vérifiée uniquement |
+
+---
+
+## Bilan des jours 1 et 2
+
+À l'issue des deux premiers jours, la chaîne CI/CD de VinciTasks garantit que :
+
+- **aucun code n'entre dans `main` sans PR, relecture et CI au vert** (lint et tests sur Python 3.11 et 3.12) ;
+- **chaque fusion produit une image Docker versionnée et traçable** (tags `sha` et semver, digest immuable) ;
+- **chaque version est déployée automatiquement en recette**, puis **en production après approbation humaine**, avec un test de fumée qui vérifie la version réellement en service ;
+- **un retour arrière est possible en moins d'une minute**, mesuré lors d'un exercice d'incident.
+
+**Point d'attention identifié pour le jour 3 :** le fichier `app/config.py` du code de départ contient des valeurs sensibles écrites en dur (`SECRET_KEY` et clés d'accès au stockage). Elles devront être retirées du code et gérées comme des secrets.
+
+---
+
+## Jour 3 · Sécurité dans le pipeline (secrets, SAST, SCA)
+
+## Jour 4 · DAST, non-régression, performance du pipeline
