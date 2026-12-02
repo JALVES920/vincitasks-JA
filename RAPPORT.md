@@ -25,6 +25,7 @@
    - [Difficultés rencontrées (jour 2)](#difficultés-rencontrées-jour-2)
 4. [Bilan des jours 1 et 2](#bilan-des-jours-1-et-2)
 5. [Jour 3 · Sécurité dans le pipeline](#jour-3--sécurité-dans-le-pipeline-secrets-sast-sca)
+   - [TP 3A · Chasse aux secrets et durcissement](#tp-3a--chasse-aux-secrets-et-durcissement)
 6. [Jour 4 · DAST, non-régression, performance du pipeline](#jour-4--dast-non-régression-performance-du-pipeline)
 
 ## Contexte
@@ -341,10 +342,137 @@ Le dossier `k8s/` contient :
 - **chaque version est déployée automatiquement en recette**, puis **en production après approbation humaine**, avec un test de fumée qui vérifie la version réellement en service ;
 - **un retour arrière est possible en moins d'une minute**, mesuré lors d'un exercice d'incident.
 
-**Point d'attention identifié pour le jour 3 :** le fichier `app/config.py` du code de départ contient des valeurs sensibles écrites en dur (`SECRET_KEY` et clés d'accès au stockage). Elles devront être retirées du code et gérées comme des secrets.
+**Point d'attention identifié pour le jour 3 :** le fichier `app/config.py` du code de départ contient des valeurs sensibles écrites en dur (`SECRET_KEY` et clés d'accès au stockage). Elles devront être retirées du code et gérées comme des secrets (traité au TP 3A).
 
 ---
 
 ## Jour 3 · Sécurité dans le pipeline (secrets, SAST, SCA)
+
+Le RSSI a publié la PSSI applicable aux développements (annexe A de l'énoncé, règles R1 à R10) et soupçonne la présence de secrets et de vulnérabilités dans le code. L'objectif est de démontrer que le pipeline applique automatiquement ces règles et en produit la preuve.
+
+### TP 3A · Chasse aux secrets et durcissement
+
+#### Inventaire des secrets (étape 1)
+
+Analyse de **tout l'historique Git** avec gitleaks 8.21.2 (`gitleaks git -v`, 33 commits analysés) : **2 secrets détectés**, tous introduits par le commit `472af75` (import du code de départ).
+
+| Fichier et ligne | Règle gitleaks | Vrai secret ou faux positif ? | Justification |
+|---|---|---|---|
+| `app/config.py:9` | `aws-access-token` | **Vrai secret** | `STORAGE_ACCESS_KEY_ID` : préfixe `AKIA` suivi de 16 caractères, format exact d'un identifiant de clé d'accès AWS. Associé à la clé secrète de la ligne 10, il donne accès au stockage. |
+| `app/config.py:10` | `generic-api-key` | **Vrai secret** | `STORAGE_SECRET_ACCESS_KEY` : chaîne aléatoire de 40 caractères à forte entropie, clé secrète de la paire précédente. C'est l'élément le plus critique. |
+
+Aucun faux positif. Un troisième secret, **non détecté par gitleaks**, est présent ligne 8 : `SECRET_KEY = "vinci-super-secret-key-2026"`, la clé de signature de Flask (elle permettrait de forger des cookies de session). Les valeurs du code de départ sont fictives, mais elles sont traitées comme de vrais secrets, conformément à la règle R1.
+
+**Comparaison avec bandit** (`bandit -r app wsgi.py`, alertes `B105 hardcoded_password_string`) :
+
+| Secret | gitleaks | bandit B105 |
+|---|---|---|
+| `SECRET_KEY` (ligne 8) | Non détecté | Détecté (sévérité Low) |
+| `STORAGE_ACCESS_KEY_ID` (ligne 9) | Détecté (`aws-access-token`) | Non détecté |
+| `STORAGE_SECRET_ACCESS_KEY` (ligne 10) | Détecté (`generic-api-key`) | Détecté (sévérité Low) |
+
+**Les deux outils ne trouvent pas les mêmes choses, car ils ne cherchent pas de la même façon :**
+
+- **gitleaks** recherche des **formats de secrets connus** (expressions régulières par fournisseur : AWS, GitHub, etc.) et des chaînes à **forte entropie**, dans tous les fichiers texte et dans **tout l'historique Git**. Il trouve l'identifiant `AKIA...` grâce à son format, mais pas `vinci-super-secret-key-2026`, trop lisible pour être repéré par l'entropie.
+- **bandit** analyse le **code Python actuel** (arbre syntaxique) et signale une chaîne littérale affectée à une variable dont le **nom** évoque un mot de passe (`secret`, `password`, `token`...). Il trouve `SECRET_KEY` grâce à son nom, mais pas `STORAGE_ACCESS_KEY_ID`, dont le nom ne contient aucun de ces mots. Il ne voit pas l'historique.
+
+Les deux outils sont donc **complémentaires**. On note aussi que bandit classe ces alertes en sévérité *Low* : avec la règle R4 (blocage à partir de la sévérité moyenne), elles ne bloqueraient pas le pipeline, d'où l'intérêt d'un outil dédié aux secrets. bandit a par ailleurs signalé trois autres anomalies (`B104` dans `wsgi.py`, `B608` et `B506` dans `app/routes.py`), qui relèvent de l'analyse statique de la suite du TP.
+
+#### Procédure de remédiation (étape 2)
+
+Procédure qu'appliquerait l'équipe si ces secrets étaient réels, rédigée avant toute modification du code :
+
+1. **Révoquer et remplacer immédiatement les secrets (en premier).** Le dépôt est public : un secret publié est considéré comme compromis dès sa publication, car des robots analysent GitHub en continu. On désactive la clé d'accès au stockage (console IAM), on en génère une nouvelle, et on génère une nouvelle `SECRET_KEY` (ce qui invalide toutes les sessions en cours). La PSSI (R1) impose la révocation sous 24 heures. Supprimer le secret du code sans le révoquer ne protège de rien.
+2. **Stocker les nouveaux secrets dans un gestionnaire dédié** (secrets d'environnement GitHub, ou coffre de type Vault) et redéployer avec la nouvelle configuration (R7).
+3. **Prévenir** : le **RSSI** (obligatoire selon la PSSI), le responsable technique et l'équipe, le propriétaire du compte cloud concerné. Si des données personnelles ont pu être consultées, le **DPO**, qui décide d'une éventuelle notification à la CNIL (72 heures au titre du RGPD).
+4. **Vérifier l'absence d'usage frauduleux** depuis la date de publication (commit du 30/11/2026) : journaux d'audit du fournisseur cloud (par exemple CloudTrail filtré sur l'identifiant de clé : appels d'API, adresses IP et régions inhabituelles, création de ressources, lecture ou téléchargement de fichiers), facture et alertes de consommation, journaux applicatifs (sessions ou actions anormales). En cas d'usage suspect, la procédure devient une gestion d'incident de sécurité.
+5. **Retirer les secrets du code et empêcher la récidive** : lecture depuis l'environnement, gitleaks en CI et en pre-commit, *push protection* de GitHub.
+6. **Faut-il réécrire l'historique Git ?**
+   - *Avantages* : le secret disparaît des futurs clones, l'historique respecte la lettre de la règle R1, et les outils ne le signalent plus.
+   - *Risques* : tous les identifiants de commits changent, ce qui impose un **push forcé sur `main`** (interdit par nos règles, donc une dérogation R8 validée par le RSSI), casse les clones, forks et PR ouvertes de l'équipe, et rompt la traçabilité (tags, releases et images `sha-...` liés aux anciens commits).
+   - *Ce que cela ne résout pas* : le secret a déjà pu être copié (forks, clones, caches, robots), et GitHub peut garder les anciens commits accessibles par leur identifiant. **La réécriture ne remplace jamais la révocation**, qui reste la seule mesure efficace.
+   - *Décision* : pas de réécriture. Les secrets étant révoqués, ils n'ont plus de valeur ; leurs empreintes sont déclarées dans `.gitleaksignore` avec la date de révocation. Une réécriture (avec `git filter-repo`) ne serait envisagée que pour une donnée impossible à révoquer, par exemple une donnée personnelle.
+7. **Tracer l'incident** : compte rendu, chronologie et actions correctives, conservés au moins 90 jours (R10).
+
+#### Externalisation des secrets (étape 3)
+
+- `app/config.py` : chaque valeur en dur est remplacée par `os.environ.get("NOM", "")`. Il ne reste aucune alerte `B105` dans bandit.
+- Secret d'environnement `SECRET_KEY` ajouté à l'environnement `production` (*Settings › Environments › production › Add secret*), avec une valeur aléatoire forte.
+- `scripts/deploy.sh` transmet la variable au conteneur avec `-e SECRET_KEY`, sans jamais l'écrire en clair. Les jobs `deploy-production` (`cd.yml`) et `rollback` (`rollback.yml`) la reçoivent via `env: SECRET_KEY: ${{ secrets.SECRET_KEY }}`. Elle n'est disponible que dans ces jobs, après approbation de la production.
+- Les 8 tests passent toujours.
+- **Preuve en production** : lors du déploiement qui a suivi la fusion (approuvé avec le commentaire « Correctif de sécurité : secrets externalisés, déploiement validé »), le journal affiche `SECRET_KEY: ***`. GitHub masque automatiquement la valeur, qui n'apparaît nulle part en clair. Le test de fumée est passé (`Test de fumée OK (essai 2) : {"status":"ok","version":"sha-ddd4926"}`).
+
+#### gitleaks en CI et en pre-commit (étape 4)
+
+**Workflow `security.yml`**, job `Secrets (gitleaks)` : récupération de tout l'historique (`fetch-depth: 0`), déclenché sur chaque PR, chaque push sur `main`, manuellement et chaque lundi. Commentaires sur les PR désactivés pour ne pas donner de droit d'écriture (permissions `contents: read` et `pull-requests: read` uniquement).
+
+**Le job échoue-t-il alors que les secrets ont été retirés ?** Oui, dès qu'il analyse tout l'historique. Retirer un secret du code crée un nouveau commit, mais **n'efface pas les commits précédents** : le commit `472af75` contient toujours les valeurs, et gitleaks les retrouve. Sans `.gitleaksignore`, l'analyse complète de l'historique échoue (2 secrets, 33 commits analysés). Sur une PR, en revanche, l'action n'analyse que les nouveaux commits de la PR (4 commits pour la PR #17), d'où un résultat vert qui ne prouve rien sur l'historique.
+
+Le fichier **`.gitleaksignore`** liste les empreintes (`Fingerprint`) des 2 secrets révoqués, avec un commentaire indiquant la date de révocation (2026-12-02). Résultat de l'analyse complète lancée manuellement sur `main` après fusion : **37 commits analysés, `no leaks found`**. Tout nouveau secret, lui, reste détecté.
+
+**Hook pre-commit** : le hook `gitleaks` est ajouté à `.pre-commit-config.yaml` (en plus de ruff), puis activé avec `pre-commit install`. Tentative de commit d'un faux jeton GitHub (`ghp_` suivi de 36 caractères aléatoires) :
+
+```
+$ git commit -m "test: faux jeton"
+ruff.....................................................................Passed
+Detect hardcoded secrets.................................................Failed
+- hook id: gitleaks
+- exit code: 1
+
+Finding:     GITHUB_TOKEN = "REDACTED
+Secret:      REDACTED
+RuleID:      github-pat
+Entropy:     4.834184
+File:        faux_jeton.py
+Line:        1
+Fingerprint: faux_jeton.py:github-pat:1
+
+11:47AM INF 1 commits scanned.
+11:47AM WRN leaks found: 1
+```
+
+**Le commit est refusé** (code de sortie 1) : le secret n'atteint même pas l'historique local.
+
+**Secret scanning et push protection** activés dans *Settings › Code security* : GitHub analyse lui aussi le dépôt et refuse un push contenant un secret reconnu, même si le hook local n'est pas installé.
+
+#### Durcissement des workflows (étape 5)
+
+| Mesure | `ci.yml` | `cd.yml` | `rollback.yml` | `security.yml` |
+|---|---|---|---|---|
+| `permissions: {}` au niveau du workflow, droits accordés job par job | ✅ | ✅ | ✅ | ✅ |
+| `persist-credentials: false` sur chaque `actions/checkout` | ✅ (2/2) | ✅ (3/3) | ✅ (1/1) | ✅ (1/1) |
+| Actions épinglées par **SHA de commit complet**, version en commentaire | ✅ | ✅ | ✅ | ✅ |
+| Aucun `${{ github.event... }}` dans une commande `run:` | ✅ | ✅ | ✅ | ✅ |
+
+- **Droits par job** : lecture seule partout, sauf `packages: write` pour publier l'image et `contents: write` pour créer la release (R7, moindre privilège).
+- **`persist-credentials: false`** : le jeton n'est pas laissé dans la configuration Git du runner, où une étape compromise pourrait le réutiliser ; aucun job n'a besoin de pousser du code.
+- **Épinglage par SHA** : un tag comme `v4` peut être déplacé par l'auteur de l'action (ou par un attaquant qui l'a compromis) ; un SHA désigne un code précis et immuable. Toutes les actions sont épinglées, pas seulement `actions/checkout` (v4.4.0) et `actions/setup-python` (v5.6.0) : par exemple `docker/build-push-action` v6.19.2 et `gitleaks/gitleaks-action` v2.3.9.
+- **Injections** : les valeurs dynamiques sont transmises aux commandes par des variables d'environnement, jamais insérées directement.
+
+#### Dependabot (étape 6)
+
+`.github/dependabot.yml` surveille chaque semaine trois écosystèmes : `pip`, `github-actions` et `docker`. Dès sa fusion, Dependabot a ouvert **11 PR** (non fusionnées, comme demandé) :
+
+| Écosystème | PR ouvertes |
+|---|---|
+| pip | gunicorn 22.0.0 → 27.0.1, requests 2.31.0 → 2.34.2, pyyaml 6.0.2 → 6.0.4, pytest 8.3.3 → 9.2.0, ruff 0.7.4 → 0.17.6 |
+| github-actions | gitleaks-action 2.3.9 → 3.0.0, upload-artifact 4.6.2 → 7.0.2, setup-buildx-action 3.12.0 → 4.4.1, metadata-action 5.10.0 → 6.2.0, build-push-action 6.19.2 → 7.4.0 |
+| docker | python 3.12-slim → 3.15-slim |
+
+**Observations :**
+
+- Dependabot met aussi à jour les **actions épinglées par SHA** : l'épinglage ne fige donc pas les versions pour toujours, il rend chaque mise à jour visible et relue en PR.
+- Plusieurs PR sont des **changements de version majeure** (Python 3.15, pytest 9, actions en v6 ou v7) : elles peuvent casser la compatibilité et doivent passer par la CI et une revue attentive avant fusion.
+- Une analyse avec **pip-audit** (`pip-audit -r requirements.txt`) relève des vulnérabilités connues dans `requests` 2.31.0 (3), `flask` 3.0.3 (1), `werkzeug` 3.0.3 (7) et `jinja2` 3.1.4 (3). La PR `requests` en corrige une partie. En revanche, Dependabot n'a pas encore proposé Flask, Werkzeug et Jinja2 : par défaut, il ouvre **au plus 5 PR par écosystème**, et la limite est atteinte pour `pip`. Ces mises à jour, qui concernent la règle R3, devront être traitées en priorité.
+
+#### Conformité à la PSSI après le TP 3A
+
+| Règle | Mise en œuvre et preuve |
+|---|---|
+| **R1** · aucun secret dans le code ni l'historique, révocation sous 24 h | Secrets sortis du code ; gitleaks en CI (historique complet) et en pre-commit ; secret scanning et push protection ; secrets historiques révoqués et déclarés dans `.gitleaksignore` |
+| **R2** · revue et approbation tracée avant production | PR obligatoire et environnement `production` avec approbation (jours 1 et 2) |
+| **R3** · pas de vulnérabilité haute ou critique corrigeable en production | Dependabot actif ; vulnérabilités identifiées par pip-audit, correction à venir |
+| **R5** · image minimale, non root | Image `python:3.12-slim`, utilisateur 10001 (jour 2) ; analyse de l'image à venir |
+| **R7** · moindre privilège, secrets dans un gestionnaire dédié | `permissions: {}` et droits par job ; `SECRET_KEY` dans les secrets d'environnement GitHub |
 
 ## Jour 4 · DAST, non-régression, performance du pipeline
