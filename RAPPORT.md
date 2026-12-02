@@ -26,6 +26,7 @@
 4. [Bilan des jours 1 et 2](#bilan-des-jours-1-et-2)
 5. [Jour 3 · Sécurité dans le pipeline](#jour-3--sécurité-dans-le-pipeline-secrets-sast-sca)
    - [TP 3A · Chasse aux secrets et durcissement](#tp-3a--chasse-aux-secrets-et-durcissement)
+   - [TP 3B · Pipeline de sécurité](#tp-3b--pipeline-de-sécurité)
 6. [Jour 4 · DAST, non-régression, performance du pipeline](#jour-4--dast-non-régression-performance-du-pipeline)
 
 ## Contexte
@@ -474,5 +475,103 @@ Fingerprint: faux_jeton.py:github-pat:1
 | **R3** · pas de vulnérabilité haute ou critique corrigeable en production | Dependabot actif ; vulnérabilités identifiées par pip-audit, correction à venir |
 | **R5** · image minimale, non root | Image `python:3.12-slim`, utilisateur 10001 (jour 2) ; analyse de l'image à venir |
 | **R7** · moindre privilège, secrets dans un gestionnaire dédié | `permissions: {}` et droits par job ; `SECRET_KEY` dans les secrets d'environnement GitHub |
+
+### TP 3B · Pipeline de sécurité
+
+#### Workflow `security.yml` complet (étape 7)
+
+Déclencheurs : push sur `main`, PR vers `main`, chaque lundi à 6 h (`cron: "0 6 * * 1"`) et lancement manuel (`workflow_dispatch`). Les cinq jobs s'exécutent **en parallèle** (aucune dépendance `needs`), ce qui limite la durée totale à celle du job le plus long.
+
+| Job (nom du check) | Outil | Configuration | Bloquant ? | Règle PSSI |
+|---|---|---|---|---|
+| `secrets` · Secrets (gitleaks) | gitleaks | Historique complet, empreintes révoquées dans `.gitleaksignore` | Oui | R1 |
+| `sast` · SAST (Semgrep) | Semgrep 1.184.0 (conteneur `semgrep/semgrep`) | `semgrep scan --config p/python --config p/owasp-top-ten --sarif`, publication avec `github/codeql-action/upload-sarif` | Non (rapport) | R4 |
+| `bandit` · SAST (Bandit) | Bandit 1.9.4 | `bandit -r app wsgi.py --severity-level medium` | Oui | R4 |
+| `sca` · SCA (pip-audit, Trivy) | pip-audit 2.10.1 et Trivy | `pip-audit -r requirements.txt`, puis Trivy `scan-type: fs`, `severity: HIGH,CRITICAL`, `ignore-unfixed: true`, `exit-code: "1"` | Oui | R3 |
+| `image` · Image (Trivy, SBOM) | Trivy | `docker build`, analyse de l'image (mêmes seuils), puis SBOM `format: cyclonedx` archivé 90 jours | Oui | R5, R6, R10 |
+
+Choix de mise en œuvre :
+
+- **Moindre privilège (R7)** : chaque job a seulement `contents: read`, sauf `sast` qui reçoit en plus `security-events: write`, indispensable pour publier ses résultats dans *Security › Code scanning*.
+- **Résultats complets** : dans `sca`, Trivy s'exécute même si pip-audit échoue (`if: ${{ !cancelled() }}`) ; dans `image`, le SBOM est généré et archivé même si l'analyse trouve des vulnérabilités. Un échec n'empêche donc jamais de produire la preuve.
+- **Chaîne d'approvisionnement** : toutes les actions sont épinglées par SHA, et les versions des outils sont figées (Bandit, pip-audit, image Semgrep). Par prudence, les versions retenues ont été publiées depuis au moins deux semaines.
+- **SBOM** : l'artefact `sbom-cyclonedx` (inventaire CycloneDX des composants de l'image) est conservé 90 jours, ce qui répond à R6 et à la durée de conservation de R10.
+
+#### Contrôles obligatoires et premier résultat (étape 8)
+
+Les quatre jobs bloquants sont ajoutés aux **status checks requis** du ruleset de `main` : `Secrets (gitleaks)`, `SAST (Bandit)`, `SCA (pip-audit, Trivy)` et `Image (Trivy, SBOM)`. Semgrep n'est pas requis : il produit un rapport.
+
+Sur le code actuel, le workflow **échoue**, comme attendu (PR #30) :
+
+| Check | Résultat |
+|---|---|
+| Secrets (gitleaks) | ✅ Réussi |
+| SAST (Semgrep) | ✅ Réussi (non bloquant, 6 alertes publiées) |
+| SAST (Bandit) | ❌ Échec : 3 anomalies de sévérité moyenne |
+| SCA (pip-audit, Trivy) | ❌ Échec : 14 vulnérabilités connues dans 4 dépendances (pip-audit) |
+| Image (Trivy, SBOM) | ❌ Échec : 1 vulnérabilité HIGH corrigeable dans l'image ; SBOM tout de même produit |
+
+#### Problèmes détectés
+
+**Analyse statique du code (Bandit et Semgrep)**
+
+| Outil | Règle | Fichier | Sévérité | Problème |
+|---|---|---|---|---|
+| Bandit | `B608` hardcoded_sql_expressions | `app/routes.py:71` | Moyenne (confiance faible) | Requête SQL construite par concaténation du paramètre `q` |
+| Semgrep | `tainted-sql-string` | `app/routes.py:71` | Erreur (élevée) | Même injection SQL, confirmée par analyse de flux depuis `request.args` |
+| Bandit | `B506` yaml_load | `app/routes.py:79` | Moyenne (confiance haute) | `yaml.load(..., Loader=yaml.Loader)` sur des données envoyées par l'utilisateur |
+| Semgrep | `avoid-pyyaml-load` | `app/routes.py:79` | Erreur (élevée) | Même problème de désérialisation |
+| Bandit | `B104` hardcoded_bind_all_interfaces | `wsgi.py:6` | Moyenne | Serveur de développement lancé sur `0.0.0.0` |
+| Semgrep | `avoid_app_run_with_bad_host` | `wsgi.py:6` | Avertissement | Même constat |
+| Semgrep | `dependabot-missing-cooldown` | `.github/dependabot.yml` (lignes 4, 12, 20) | Avertissement | Aucun délai avant de proposer une version tout juste publiée |
+
+- **Injection SQL** (`/tasks/search`) : le paramètre `q` est inséré tel quel dans la requête. Une recherche comme `' OR 1=1 --` modifie la requête et permet de lire ou d'altérer la base. Correction : requête paramétrée (`LIKE ?`).
+- **Désérialisation YAML** (`/tasks/import`) : `yaml.Loader` peut instancier des objets Python arbitraires, ce qui peut aller jusqu'à l'exécution de code à distance. Correction : `yaml.safe_load`.
+- **`0.0.0.0`** : ce code ne sert qu'au lancement en développement (`debug=True`) ; en production, gunicorn écoute sur `0.0.0.0` dans le conteneur, ce qui est nécessaire. Il faut soit retirer ce mode de lancement, soit justifier l'alerte (dérogation R8).
+- **Cooldown Dependabot** : bonne pratique contre les attaques de la chaîne d'approvisionnement (attendre quelques jours qu'une nouvelle version soit éprouvée avant de la proposer).
+- **Complémentarité** : les deux outils trouvent les mêmes failles dans le code, mais Semgrep les classe plus haut, car son analyse de flux prouve que la donnée vient de l'utilisateur ; Bandit ne fait qu'un constat local (d'où sa confiance « faible » sur l'injection SQL). Semgrep couvre aussi la configuration (`dependabot.yml`).
+
+**Dépendances Python (pip-audit)** : sévérités issues de la base d'avis de sécurité de GitHub.
+
+| Paquet | CVE | Sévérité | Corrigé en | Problème |
+|---|---|---|---|---|
+| flask 3.0.3 | CVE-2026-27205 | Faible | 3.1.3 | En-tête `Vary: Cookie` manquant dans certains cas |
+| werkzeug 3.0.3 | CVE-2024-49767 | Moyenne | 3.0.6 | Épuisement de ressources lors de l'analyse de formulaires |
+| werkzeug 3.0.3 | CVE-2024-49766 | Moyenne | 3.0.6 | `safe_join` non sûr sous Windows |
+| werkzeug 3.0.3 | CVE-2025-66221 | Moyenne | 3.1.4 | `safe_join` et noms de périphériques Windows |
+| werkzeug 3.0.3 | CVE-2026-21860 | Moyenne | 3.1.5 | `safe_join` et noms de périphériques Windows |
+| werkzeug 3.0.3 | CVE-2026-27199 | Moyenne | 3.1.6 | `safe_join` et noms de périphériques Windows |
+| werkzeug 3.0.3 | CVE-2026-102598 | Moyenne | 3.1.9 | `safe_join` et noms de périphériques Windows |
+| jinja2 3.1.4 | CVE-2024-56201 | Moyenne | 3.1.5 | Sortie du bac à sable via un nom de fichier malveillant |
+| jinja2 3.1.4 | CVE-2024-56326 | Moyenne | 3.1.5 | Sortie du bac à sable via la méthode `format` |
+| jinja2 3.1.4 | CVE-2025-27516 | Moyenne | 3.1.6 | Sortie du bac à sable via le filtre `attr` |
+| requests 2.31.0 | CVE-2024-35195 | Moyenne | 2.32.0 | Vérification TLS désactivée pour toute la session après un `verify=False` |
+| requests 2.31.0 | CVE-2024-47081 | Moyenne | 2.32.4 | Fuite d'identifiants `.netrc` via une URL malveillante |
+| requests 2.31.0 | CVE-2026-25645 | Moyenne | 2.33.0 | Réutilisation non sûre d'un fichier temporaire |
+
+pip-audit rapporte 14 identifiants (`PYSEC-...`) pour 13 CVE distinctes (CVE-2024-49767 apparaît sous deux identifiants). Trivy, sur le même `requirements.txt`, ne remonte **aucune** vulnérabilité, car aucune n'atteint le seuil HIGH ou CRITICAL. pip-audit, lui, n'a pas de seuil : il bloque sur toute vulnérabilité connue, ce qui est **plus strict que R3** (qui ne vise que les sévérités haute et critique). Toutes disposent d'un correctif : la mise à jour des dépendances est simple et sera faite dans la suite du TP.
+
+**Image Docker (Trivy)**
+
+| Composant | CVE | Sévérité | Version installée | Corrigé en | Problème |
+|---|---|---|---|---|---|
+| `libzstd1` (Debian 13.8, image de base `python:3.12-slim`) | CVE-2026-124851 | **HIGH** (Debian) | 1.5.7+dfsg-1 | 1.5.7+dfsg-1+deb13u1 | Fuite d'information via un tampon non initialisé dans Zstandard |
+
+Les paquets Python de l'image ne présentent aucune vulnérabilité HIGH ou CRITICAL. La seule anomalie vient du **système de l'image de base** : c'est pourquoi R5 impose d'analyser l'image elle-même, et pas seulement le code. Trivy retient la sévérité du distributeur (Debian : HIGH), alors que la base GitHub classe cette CVE en faible : les sévérités varient selon les sources. Correction : reconstruire l'image avec une image de base à jour, ou appliquer les mises à jour de sécurité Debian lors du build.
+
+**Onglet *Security › Code scanning*** : les 6 alertes Semgrep y apparaissent, avec la règle, le fichier, la ligne et l'extrait de code concerné, ce qui permet de suivre leur correction dans le temps et de conserver la preuve du contrôle.
+
+#### Conformité à la PSSI après le TP 3B
+
+| Règle | Contrôle automatisé | État actuel |
+|---|---|---|
+| **R1** · secrets | gitleaks (CI, pre-commit), secret scanning, push protection | ✅ Conforme |
+| **R3** · vulnérabilités hautes ou critiques | pip-audit et Trivy (fs), bloquants | ⚠️ Contrôle en place ; dépendances à mettre à jour |
+| **R4** · analyse du code, sévérité moyenne bloquante | Bandit bloquant, Semgrep en rapport | ❌ Injection SQL et désérialisation YAML à corriger |
+| **R5** · image minimale, non root, analysée | Image slim, UID 10001, Trivy sur l'image avant publication | ❌ 1 CVE HIGH dans l'image de base à corriger |
+| **R6** · SBOM par version | SBOM CycloneDX généré à chaque exécution | ✅ Conforme |
+| **R10** · conservation 90 jours | SBOM conservé 90 jours | ✅ Pour le SBOM |
+
+Le pipeline remplit désormais son rôle : il **détecte automatiquement** les non-conformités et **bloque** toute fusion tant qu'elles ne sont pas corrigées.
 
 ## Jour 4 · DAST, non-régression, performance du pipeline
