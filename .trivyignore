@@ -1,0 +1,15 @@
+# Exceptions aux contrôles Trivy (PSSI R8 : dérogation justifiée, validée par le RSSI,
+# 30 jours maximum). Trivy ignore automatiquement une entrée après sa date "exp:".
+#
+# État au 2026-12-02 : aucune vulnérabilité HIGH ou CRITICAL sans correctif.
+# L'entrée ci-dessous est une EXCEPTION FICTIVE, ajoutée pour démontrer le format attendu.
+# Son identifiant n'existe pas : elle ne masque aucune vulnérabilité réelle.
+#
+# Identifiant   : CVE-2099-00001 (fictif)
+# Composant     : libexemple1 (paquet Debian de l'image de base)
+# Justification : aucun correctif publié par Debian ; la fonction vulnérable n'est pas
+#                 utilisée par VinciTasks (pas d'appel direct, pas d'exposition réseau).
+# Mesure        : analyse hebdomadaire (security.yml) pour appliquer le correctif dès sa sortie.
+# Validé par    : RSSI VinciTasks (fictif), le 2026-12-02
+# Expiration    : 2027-01-01 (30 jours)
+CVE-2099-00001 exp:2027-01-01
