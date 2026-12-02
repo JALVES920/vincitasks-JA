@@ -17,8 +17,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     VINCITASKS_DB=/tmp/vincitasks.db
 
-# Utilisateur non root dédié (UID 10001).
-RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin vincitasks
+# Correctifs de sécurité Debian publiés après l'image de base (ex. CVE-2026-124851 sur libzstd1),
+# puis utilisateur non root dédié (UID 10001). Le cache apt est supprimé pour garder une image légère.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin vincitasks
 
 WORKDIR /app
 

@@ -1,0 +1,17 @@
+rules:
+  - id: vincitasks-flask-debug-interdit
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Mode debug de Flask interdit : il expose une console permettant d'exécuter
+      du code à distance et affiche les traces d'erreur. Retirer debug=True.
+    metadata:
+      category: security
+      cwe: "CWE-489: Active Debug Code"
+      references:
+        - https://flask.palletsprojects.com/en/stable/debugging/
+    pattern-either:
+      - pattern: $APP.run(..., debug=True, ...)
+      - pattern: $APP.debug = True
+      - pattern: $APP.config["DEBUG"] = True
+      - pattern: $APP.config.update(..., DEBUG=True, ...)
