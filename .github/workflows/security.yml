@@ -46,8 +46,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Analyse Semgrep (règles Python et OWASP Top 10)
-        run: semgrep scan --config p/python --config p/owasp-top-ten --sarif --output semgrep.sarif
+      - name: Analyse Semgrep (règles Python, OWASP Top 10 et règles internes)
+        run: semgrep scan --config p/python --config p/owasp-top-ten --config .semgrep/ --sarif --output semgrep.sarif
       - name: Publier le rapport SARIF
         if: ${{ !cancelled() }}
         uses: github/codeql-action/upload-sarif@9418214df1f2c4b8128c770156c409013b07d6b9 # v3.39.3
