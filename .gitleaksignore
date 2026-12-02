@@ -1,0 +1,5 @@
+# Secrets du code de départ (app/config.py, commit 472af75) : clé d'accès au stockage
+# et clé secrète associée. Sortis du code et révoqués le 2026-12-02 (PSSI R1).
+# Ils restent présents dans l'historique Git mais ne donnent plus aucun accès.
+472af757ac76c290091d0f126c1cd9a759e69e0b:app/config.py:aws-access-token:9
+472af757ac76c290091d0f126c1cd9a759e69e0b:app/config.py:generic-api-key:10
