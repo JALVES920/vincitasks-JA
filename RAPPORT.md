@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Étudiant** | Sofyane Ikich |
+| **Étudiant** | Julien ALVES |
 | **Formation** | Mastère DevOps · Sup de Vinci 2026-2027 |
 | **Module** | CI/CD – M1 |
-| **Dépôt** | https://github.com/sofyane927/vincitasks |
+| **Dépôt** | https://github.com/JALVES920/vincitasks-JA |
 | **Modalité** | Individuel |
 
 ## Sommaire
