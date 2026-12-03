@@ -1,0 +1,24 @@
+# pack-refs with: peeled fully-peeled sorted 
+3451a2dc23bbdb3b048726a986b10c214239b40b refs/heads/chore/regles-contribution
+5e804c0604b3a3927484add6cefc9762d84cc938 refs/heads/ci/industrialiser-pipeline
+e11ef89dd3e2794d8fcd7139187396a7dd68f2b9 refs/heads/ci/premier-pipeline
+36aa0299c0d94ddabfb6f7ac669f6fb2fc160576 refs/heads/dependabot/github_actions/actions/upload-artifact-7.0.2
+2e37b2dfc55aea1aef8df4c97a133e494ec42ca9 refs/heads/dependabot/github_actions/docker/build-push-action-7.4.0
+3e02540947ba6fa89b58bf9271382c4aca614004 refs/heads/dependabot/github_actions/docker/metadata-action-6.2.0
+c72c1df9f1a75fb7545bc0e7ff2768d3c10bd7d2 refs/heads/dependabot/github_actions/docker/setup-buildx-action-4.4.1
+3073dc28a4a02250d18ef5c703994c93e729ce3a refs/heads/dependabot/github_actions/gitleaks/gitleaks-action-3.0.0
+62455690686485a11b4adfd0efbcdcf8a1a7a5cb refs/heads/dependabot/pip/gunicorn-27.0.1
+eedbcdc99dd494739345ed0a73c9fd91a63aa0a6 refs/heads/dependabot/pip/pytest-9.2.0
+a604c1142ab3f4aafe71113ed902a393ed440e73 refs/heads/dependabot/pip/ruff-0.17.6
+7b92752b32fe9bf1ae3adc2170319278698d8ed9 refs/heads/docs/rapport-checks-obligatoires
+fb18f04a9798fb690bd5f7ab6ef5d7b679271dd2 refs/heads/docs/rapport-deploiement
+712043e8cf9a05192d53bc441df638648ed074e2 refs/heads/docs/rapport-image-v1
+edb8ca5d6df95a2c24ea5e5dc7efdb8524db5ac8 refs/heads/docs/rapport-jour1
+0d8e584c63e32840904978b31507142f82df2424 refs/heads/feat/conteneurisation
+d556dc78126647beda7b8a0a25e0b6cc3def1805 refs/heads/feat/deploiement-continu
+7d99ba61f7827de4664380a113c2b37ce0c15462 refs/heads/feat/priorite-taches
+d76eeb09b36ce4e68f2096c65449fbad32ae1f48 refs/heads/main
+61609c4e9f2da4c7e21bf51e3f3d458b831808d7 refs/tags/v1.0.0
+^4b6a7f96bc8bd016cee3668bfdd5e84392ba2f5f
+36e6c46e19f4acb6a59c5c4861404be760cf0593 refs/tags/v1.1.0
+^a7701304cc06656f1bff40db182e4731bdbae4e1
